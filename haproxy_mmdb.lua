@@ -1,19 +1,32 @@
 -- luacheck: globals core
 local mmdb = require("mmdb")
-local db_country, db_asn
+local db
+
+-- Simple fixed-size lookup cache.
+-- Since HAProxy often extracts multiple properties from the same IP
+-- (e.g. country_code + continent_code + ASN), caching the raw MMDB
+-- record avoids repeated tree traversals.
+local cache = {}
+local cache_count = 0
+local CACHE_MAX = 5000
 
 local function init()
-	local ok, r = pcall(mmdb.open, "/var/lib/GeoIP/GeoLite2-Country.mmdb")
-	if ok then
-		db_country = r
-	end
-	ok, r = pcall(mmdb.open, "/var/lib/GeoIP/GeoLite2-ASN.mmdb")
-	if ok then
-		db_asn = r
+	local paths = {
+		"/var/lib/GeoIP/ipinfo.mmdb",
+		"/var/lib/GeoIP/ipinfo_lite.mmdb",
+		"./ipinfo.mmdb",
+		"./ipinfo_lite.mmdb",
+	}
+	for _, path in ipairs(paths) do
+		local ok, r = pcall(mmdb.open, path)
+		if ok then
+			db = r
+			return
+		end
 	end
 end
 
-local function search(db, ip)
+local function search(ip)
 	if not db or not ip or ip == "" then
 		return nil
 	end
@@ -23,23 +36,37 @@ local function search(db, ip)
 end
 
 local function mmdb_lookup(ip, db_type, ...)
-	local db
-	if db_type == "country" then
-		db = db_country
-	elseif db_type == "asn" then
-		db = db_asn
-	else
+	if not ip or ip == "" then
 		return nil
 	end
-	local result = search(db, ip)
+
+	local cache_key = db_type .. ":" .. ip
+	local result = cache[cache_key]
+	if result == nil then
+		result = search(ip)
+		if result ~= nil then
+			if cache_count >= CACHE_MAX then
+				cache = {}
+				cache_count = 0
+			end
+			if cache[cache_key] == nil then
+				cache_count = cache_count + 1
+			end
+			cache[cache_key] = result
+		end
+	end
+
 	if not result then
 		return nil
 	end
+
 	local props = { ... }
 	local obj = result
 	if #props == 0 then
-		if db_type == "asn" and result.autonomous_system_number then
-			return "AS" .. result.autonomous_system_number
+		if db_type == "country" and result.country_code then
+			return result.country_code
+		elseif db_type == "asn" and result.asn then
+			return result.asn
 		end
 		return nil
 	else
@@ -50,11 +77,7 @@ local function mmdb_lookup(ip, db_type, ...)
 				return nil
 			end
 		end
-		if db_type == "asn" and type(obj) == "number" then
-			return "AS" .. obj
-		else
-			return tostring(obj)
-		end
+		return tostring(obj)
 	end
 end
 

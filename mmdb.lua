@@ -329,20 +329,14 @@ getters[32] = {
 
 function geodb_methods:search(bits, node)
 	node = node or 0
-	local seen = { [node] = true }
-	for _, direction in ipairs(bits) do
+	for i = 1, #bits do
 		local offset = node * self.record_length + 1
 		local record_value
-		if direction then
+		if bits[i] then
 			record_value = self:right(offset)
 		else
 			record_value = self:left(offset)
 		end
-
-		if seen[record_value] then
-			error("Cyclical tree")
-		end
-		seen[record_value] = true
 
 		if record_value == self.data.node_count then
 			return nil
@@ -370,52 +364,86 @@ do
 	end
 end
 
-local function ipv4_to_bit_array(str)
-	local o1, o2, o3, o4 = str:match("(%d%d?%d?)%.(%d%d?%d?)%.(%d%d?%d?)%.(%d%d?%d?)")
-	assert(o1, "invalid IPv4 address")
+function geodb_methods:search_ipv4(str)
+	local o1, o2, o3, o4 = str:match("^(%d%d?%d?)%.(%d%d?%d?)%.(%d%d?%d?)%.(%d%d?%d?)$")
+	if not o1 then
+		return nil
+	end
 	o1 = tonumber(o1, 10)
 	o2 = tonumber(o2, 10)
 	o3 = tonumber(o3, 10)
 	o4 = tonumber(o4, 10)
-	assert(o1 <= 255 and o2 <= 255 and o3 <= 255 and o4 <= 255, "invalid IPv4 address")
-	return {
-		(o1 >> 7) & 1 == 1,
-		(o1 >> 6) & 1 == 1,
-		(o1 >> 5) & 1 == 1,
-		(o1 >> 4) & 1 == 1,
-		(o1 >> 3) & 1 == 1,
-		(o1 >> 2) & 1 == 1,
-		(o1 >> 1) & 1 == 1,
-		o1 & 1 == 1,
-		(o2 >> 7) & 1 == 1,
-		(o2 >> 6) & 1 == 1,
-		(o2 >> 5) & 1 == 1,
-		(o2 >> 4) & 1 == 1,
-		(o2 >> 3) & 1 == 1,
-		(o2 >> 2) & 1 == 1,
-		(o2 >> 1) & 1 == 1,
-		o2 & 1 == 1,
-		(o3 >> 7) & 1 == 1,
-		(o3 >> 6) & 1 == 1,
-		(o3 >> 5) & 1 == 1,
-		(o3 >> 4) & 1 == 1,
-		(o3 >> 3) & 1 == 1,
-		(o3 >> 2) & 1 == 1,
-		(o3 >> 1) & 1 == 1,
-		o3 & 1 == 1,
-		(o4 >> 7) & 1 == 1,
-		(o4 >> 6) & 1 == 1,
-		(o4 >> 5) & 1 == 1,
-		(o4 >> 4) & 1 == 1,
-		(o4 >> 3) & 1 == 1,
-		(o4 >> 2) & 1 == 1,
-		(o4 >> 1) & 1 == 1,
-		o4 & 1 == 1,
-	}
-end
+	if not o1 or o1 > 255 or o2 > 255 or o3 > 255 or o4 > 255 then
+		return nil
+	end
 
-function geodb_methods:search_ipv4(str)
-	return select(2, self:search(ipv4_to_bit_array(str), self.ipv4_start))
+	local node = self.ipv4_start
+	local node_count = self.data.node_count
+	local record_length = self.record_length
+	local left, right = self.left, self.right
+	local start_data = self.start_data
+
+	for bit_pos = 7, 0, -1 do
+		local offset = node * record_length + 1
+		if ((o1 >> bit_pos) & 1) == 1 then
+			node = right(self, offset)
+		else
+			node = left(self, offset)
+		end
+		if node == node_count then
+			return nil
+		elseif node > node_count then
+			local _, res = self:read_data(start_data, node - node_count - 16)
+			return res
+		end
+	end
+
+	for bit_pos = 7, 0, -1 do
+		local offset = node * record_length + 1
+		if ((o2 >> bit_pos) & 1) == 1 then
+			node = right(self, offset)
+		else
+			node = left(self, offset)
+		end
+		if node == node_count then
+			return nil
+		elseif node > node_count then
+			local _, res = self:read_data(start_data, node - node_count - 16)
+			return res
+		end
+	end
+
+	for bit_pos = 7, 0, -1 do
+		local offset = node * record_length + 1
+		if ((o3 >> bit_pos) & 1) == 1 then
+			node = right(self, offset)
+		else
+			node = left(self, offset)
+		end
+		if node == node_count then
+			return nil
+		elseif node > node_count then
+			local _, res = self:read_data(start_data, node - node_count - 16)
+			return res
+		end
+	end
+
+	for bit_pos = 7, 0, -1 do
+		local offset = node * record_length + 1
+		if ((o4 >> bit_pos) & 1) == 1 then
+			node = right(self, offset)
+		else
+			node = left(self, offset)
+		end
+		if node == node_count then
+			return nil
+		elseif node > node_count then
+			local _, res = self:read_data(start_data, node - node_count - 16)
+			return res
+		end
+	end
+
+	return nil
 end
 
 local function ipv6_split(str)
@@ -430,12 +458,14 @@ local function ipv6_split(str)
 	return components, n
 end
 
-local function ipv6_to_bit_array(str)
+function geodb_methods:search_ipv6(str)
 	local a, b = str:match("^([%x:]-)::([%x:]*)$")
 	local components, n = ipv6_split(a or str)
 	if a ~= nil then
 		local end_components, m = ipv6_split(b)
-		assert(m + n <= 7, "invalid IPv6 address")
+		if m + n > 7 then
+			return nil
+		end
 		for i = n + 1, 8 - m do
 			components[i] = 0
 		end
@@ -443,20 +473,36 @@ local function ipv6_to_bit_array(str)
 			components[i] = end_components[i - 8 + m]
 		end
 	else
-		assert(n == 8, "invalid IPv6 address")
-	end
-	local bits = {}
-	for i = 1, 8 do
-		local u16 = components[i]
-		for j = 1, 16 do
-			bits[(i - 1) * 16 + j] = ((u16 >> (16 - j)) & 1) == 1
+		if n ~= 8 then
+			return nil
 		end
 	end
-	return bits
-end
 
-function geodb_methods:search_ipv6(str)
-	return select(2, self:search(ipv6_to_bit_array(str)))
+	local node = 0
+	local node_count = self.data.node_count
+	local record_length = self.record_length
+	local left, right = self.left, self.right
+	local start_data = self.start_data
+
+	for i = 1, 8 do
+		local u16 = components[i]
+		for bit_pos = 15, 0, -1 do
+			local offset = node * record_length + 1
+			if ((u16 >> bit_pos) & 1) == 1 then
+				node = right(self, offset)
+			else
+				node = left(self, offset)
+			end
+			if node == node_count then
+				return nil
+			elseif node > node_count then
+				local _, res = self:read_data(start_data, node - node_count - 16)
+				return res
+			end
+		end
+	end
+
+	return nil
 end
 
 return {

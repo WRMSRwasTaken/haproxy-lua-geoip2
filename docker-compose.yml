@@ -1,0 +1,9 @@
+services:
+  haproxy:
+    build: .
+    ports:
+      - "8080:80"
+    # Uncomment to override the sample DB with your real IPInfo Lite database.
+    # The file must exist on the host before starting the container.
+    # volumes:
+    #   - ./ipinfo_lite.mmdb:/var/lib/GeoIP/ipinfo.mmdb:ro
