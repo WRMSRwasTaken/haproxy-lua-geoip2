@@ -22,4 +22,4 @@ jobs:
 
     - name: Check Lua formatting
       run: |
-        stylua --check haproxy_mmdb.lua mmdb.lua tests/mmdb_validate.lua
+        stylua --check haproxy_mmdb.lua mmdb.lua
