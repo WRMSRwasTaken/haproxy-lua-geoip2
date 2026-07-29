@@ -13,7 +13,23 @@ This project provides a Lua module for HAProxy to perform GeoIP lookups using IP
 
 ## Installation
 
-### Docker (Recommended)
+### Manual
+
+1. Download the IPInfo database:
+   - [IPInfo Lite](https://ipinfo.io/developers/ipinfo-lite-database)
+
+2. Rename it to `ipinfo.mmdb` and place it in `/var/lib/GeoIP/`.
+
+3. Copy `haproxy_mmdb.lua` and `mmdb.lua` to your HAProxy Lua path (e.g., `/etc/haproxy/geoip/`).
+
+4. Load the module in your HAProxy config:
+   ```
+   global
+    lua-prepend-path /etc/haproxy/geoip/?.lua
+    lua-load /etc/haproxy/geoip/haproxy_mmdb.lua
+   ```
+   
+### Docker
 
 The Docker image ships with the IPInfo **sample** database so it works immediately. To use your real database, mount it as a volume.
 
@@ -37,23 +53,7 @@ Then restart:
 docker compose up --build
 ```
 
-### Manual
-
-1. Download the IPInfo database:
-   - [IPInfo Lite](https://ipinfo.io/developers/ipinfo-lite-database)
-
-2. Rename it to `ipinfo.mmdb` and place it in `/var/lib/GeoIP/`.
-
-3. Copy `haproxy_mmdb.lua` and `mmdb.lua` to your HAProxy Lua path (e.g., `/etc/haproxy/geoip/`).
-
-4. Load the module in your HAProxy config:
-   ```
-   global
-    lua-prepend-path /etc/haproxy/geoip/?.lua
-    lua-load /etc/haproxy/geoip/haproxy_mmdb.lua
-   ```
-
-## Usage
+## Configuration
 
 Use the `lua.mmdb_lookup` converter in HAProxy expressions:
 
