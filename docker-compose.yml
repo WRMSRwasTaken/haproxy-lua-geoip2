@@ -1,9 +1,13 @@
 services:
   haproxy:
     build: .
+    image: haproxy-lua-mmdb
     ports:
       - "8080:80"
-    # Uncomment to override the sample DB with your real IPInfo Lite database.
-    # The file must exist on the host before starting the container.
+    # Uncomment to use your own databases instead of the sample of IPinfo.
+    # The files must exist on the host before starting the container.
     # volumes:
     #   - ./ipinfo_lite.mmdb:/var/lib/GeoIP/ipinfo.mmdb:ro
+    # or
+    #   - ./GeoLite2-Country.mmdb:/var/lib/GeoIP/GeoLite2-Country.mmdb:ro
+    #   - ./GeoLite2-ASN.mmdb:/var/lib/GeoIP/GeoLite2-ASN.mmdb:ro

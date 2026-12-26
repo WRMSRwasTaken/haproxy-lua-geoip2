@@ -1,119 +1,117 @@
-# HAProxy Lua GeoIP2
+# HAProxy Lua MMDB
 
-![Tests](https://img.shields.io/github/actions/workflow/status/toonvd/haproxy-lua-geoip2/tests.yml?branch=main&style=for-the-badge&label=Tests) ![Lint](https://img.shields.io/github/actions/workflow/status/toonvd/haproxy-lua-geoip2/lint.yml?branch=main&style=for-the-badge&label=Linter) ![Format](https://img.shields.io/github/actions/workflow/status/toonvd/haproxy-lua-geoip2/format.yml?branch=main&style=for-the-badge&label=Format) ![Tested On](https://img.shields.io/badge/Tested%20on-Haproxy%202%209%2015-004B59?style=for-the-badge)
+Lua converter for HAProxy that looks up the country and network (ASN) of an
+address in local `.mmdb` files. It reads GeoLite2 of MaxMind and IPinfo Lite.
 
-This project provides a Lua module for HAProxy to perform GeoIP lookups using IPInfo MMDB databases. It allows you to enrich HTTP requests with geographic and ASN information based on client IP addresses.
+Based on [toonvd/haproxy-lua-geoip2](https://github.com/toonvd/haproxy-lua-geoip2).
+What is different here:
 
-## Features
-
-- Fast MMDB lookups using Lua in HAProxy
-- IPInfo database support
-- Flexible property traversal for any nested data
-- In-memory lookup cache to avoid repeated tree walks
+- MaxMind and IPinfo are both supported, also mixed. The names of the fields work
+  with either, so `haproxy.cfg` can stay as it is when you change the files.
+- Paths and other options are set in `haproxy.cfg`.
+- With MaxMind, only the needed fields are read.
+- The reader is faster, and a missing file is reported instead of ignored.
 
 ## Installation
 
-### Manual
+Needs HAProxy with Lua 5.3 or later.
 
-1. Download the IPInfo database:
-   - [IPInfo Lite](https://ipinfo.io/developers/ipinfo-lite-database)
-
-2. Rename it to `ipinfo.mmdb` and place it in `/var/lib/GeoIP/`.
-
-3. Copy `haproxy_mmdb.lua` and `mmdb.lua` to your HAProxy Lua path (e.g., `/etc/haproxy/geoip/`).
-
-4. Load the module in your HAProxy config:
-   ```
-   global
-    lua-prepend-path /etc/haproxy/geoip/?.lua
-    lua-load /etc/haproxy/geoip/haproxy_mmdb.lua
-   ```
-   
-### Docker
-
-The Docker image ships with the IPInfo **sample** database so it works immediately. To use your real database, mount it as a volume.
-
-```bash
-# Run with the sample DB
-docker compose up --build
-
-# Test
-curl http://localhost:8080
-```
-
-To override with your real IPInfo Lite database, uncomment the volume in `docker-compose.yml`:
-
-```yaml
-volumes:
-  - ./ipinfo_lite.mmdb:/var/lib/GeoIP/ipinfo.mmdb:ro
-```
-
-Then restart:
-```bash
-docker compose up --build
-```
-
-## Configuration
-
-Use the `lua.mmdb_lookup` converter in HAProxy expressions:
+1. Get the databases: [GeoLite2](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data)
+   Country and ASN, or [IPinfo Lite](https://ipinfo.io/developers/ipinfo-lite-database).
+2. Copy `haproxy_mmdb.lua` and `mmdb.lua` to `/etc/haproxy/geoip/`.
+3. Load the script in `haproxy.cfg`:
 
 ```haproxy
-http-request set-header X-Country   %[src,lua.mmdb_lookup("country","country_code")]
-http-request set-header X-Continent %[src,lua.mmdb_lookup("country","continent_code")]
-http-request set-header X-ASN       %[src,lua.mmdb_lookup("asn","asn")]
-http-request set-header X-ASN-Org   %[src,lua.mmdb_lookup("asn","as_name")]
+global
+    lua-prepend-path /etc/haproxy/geoip/?.lua
+    # MaxMind
+    lua-load /etc/haproxy/geoip/haproxy_mmdb.lua country=/var/lib/GeoIP/GeoLite2-Country.mmdb asn=/var/lib/GeoIP/GeoLite2-ASN.mmdb
+    # or IPinfo
+    #lua-load /etc/haproxy/geoip/haproxy_mmdb.lua db=/var/lib/GeoIP/ipinfo_lite.mmdb
 ```
 
-> **Note:** Use `req.fhdr()` instead of `req.hdr()` when reading headers back that may contain commas (e.g. `Cisco OpenDNS, LLC`). HAProxy's `req.hdr()` splits on comma by default.
+4. Check it with `haproxy -c -f /etc/haproxy/haproxy.cfg`, then reload HAProxy.
 
-### Default Lookups
+HAProxy reads the files only when it starts, so reload it after each update of
+the databases.
 
-When no property path is provided, sensible defaults are returned:
+## Options
 
-| DB Type | No Props Given | Result |
-|---------|---------------|--------|
-| country | `lua.mmdb_lookup("country")` | `country_code` (e.g., "US") |
-| asn | `lua.mmdb_lookup("asn")` | `asn` (e.g., "AS15169") |
+They follow the name of the script in the `lua-load` line, as `name=value`.
 
-### Available Fields
+| Option | Default | Description |
+|---|---|---|
+| `country` | see below | File for lookups of `country` |
+| `asn` | see below | File for lookups of `asn` |
+| `db` | none | One file for both, such as IPinfo Lite. It is loaded only once |
+| `read` | `auto` | `fields`: read only the needed fields. `record`: read the whole record. `auto`: `fields` for MaxMind, `record` for IPinfo |
+| `cache` | `5000` | Addresses to remember per file. `0`: none |
 
-- `country_code` — ISO 3166-1 alpha-2 (e.g., "US")
-- `country_name` — Full country name (e.g., "United States")
-- `continent_code` — Two-letter continent code (e.g., "NA")
-- `continent_name` — Full continent name (e.g., "North America")
-- `asn` — ASN string (e.g., "AS15169")
-- `as_name` — Organization name (e.g., "Google LLC")
-- `as_domain` — Organization domain (e.g., "google.com")
+Without `country`, `asn` and `db`, the first of these files in `/var/lib/GeoIP`
+is used:
 
-For full database schemas, see the [IPInfo Documentation](https://ipinfo.io/developers/ipinfo-lite-database).
+- for `country`: `GeoLite2-Country.mmdb`, `ipinfo.mmdb`, `ipinfo_lite.mmdb`
+- for `asn`: `GeoLite2-ASN.mmdb`, `ipinfo.mmdb`, `ipinfo_lite.mmdb`
 
-## Performance Notes
+If only one of `country` and `asn` is set, lookups of the other one find nothing,
+and HAProxy logs a warning about it once.
 
-- **Lookup cache:** `haproxy_mmdb.lua` keeps a 5 000-entry in-memory cache. When you extract multiple properties from the same IP, subsequent reads are served instantly without re-traversing the MMDB tree.
-- **Zero-allocation searches:** `mmdb.lua` avoids creating bit-array tables for every lookup. IPv4 and IPv6 addresses are parsed directly into the tree walk.
+HAProxy does not start if a file is missing or broken, or an option is wrong.
 
-## Testing
+## Usage
 
-All tests run inside the Docker container:
+`lua.mmdb_lookup(<country or asn>[,<field>])`
+
+```haproxy
+http-request set-header X-Country   %[src,lua.mmdb_lookup(country)]
+http-request set-header X-Continent %[src,lua.mmdb_lookup(country,continent_code)]
+http-request set-header X-ASN       %[src,lua.mmdb_lookup(asn)]
+http-request set-header X-ASN-Org   %[src,lua.mmdb_lookup(asn,as_name)]
+```
+
+These fields work with both providers:
+
+| Lookup of | Field | Example | Also as, from MaxMind |
+|---|---|---|---|
+| `country` | `country_code` (default) | `US` | `country,iso_code` |
+| `country` | `country_name` | `United States` | `country,names,en` |
+| `country` | `continent_code` | `NA` | `continent,code` |
+| `country` | `continent_name` | `North America` | `continent,names,en` |
+| `asn` | `asn` (default) | `AS15169` | `autonomous_system_number` |
+| `asn` | `as_name` | `Google LLC` | `autonomous_system_organization` |
+
+Every other field of a file works too, e.g. `country,registered_country,iso_code`
+with MaxMind or `asn,as_domain` with IPinfo.
+
+If an address or a field is not in the file, the converter returns nothing.
+Consider that in rules which block or allow by country.
+
+> **Note:** Use `req.fhdr()` instead of `req.hdr()` to read headers that may
+> contain commas (e.g. `Cisco OpenDNS, LLC`). `req.hdr()` splits at commas.
+
+The country of IPinfo is where the address is used. MaxMind has that as `country`
+too, and where the address block is registered as `registered_country`.
+
+## Docker
+
+The image contains the sample database of IPinfo, so it works immediately. To use
+your own files, see the volumes in `docker-compose.yml`.
 
 ```bash
-./tests/run.sh
+docker compose up --build
+curl -H "X-Client-IP: 1.1.1.1" http://localhost:8080
 ```
 
-Or manually:
+## Tests
 
 ```bash
-docker compose build
-docker compose run --rm haproxy lua5.4 /etc/haproxy/geoip/tests/smoke_test.lua
+lua5.4 tests/unit.lua # only Lua
+./tests/run.sh        # everything, needs Docker, jq and wget
 ```
 
-## Disclaimer
-
-This software is provided "as is", without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose and noninfringement. In no event shall the authors or copyright holders be liable for any claim, damages or other liability, whether in an action of contract, tort or otherwise, arising from, out of or in connection with the software or the use or other dealings in the software.
+`run.sh` checks the reader and HAProxy with the sample of IPinfo and the test
+databases of MaxMind. GitHub runs it for each change.
 
 ## License
-See LICENSE.md for details.
 
-## Contributing
-
-Contributions welcome! Please open issues or pull requests on GitHub.
+GPL-3.0, see [LICENSE](LICENSE).

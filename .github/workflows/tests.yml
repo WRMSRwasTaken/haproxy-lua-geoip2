@@ -11,12 +11,12 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
 
     - name: Install dependencies
       run: |
         sudo apt update
-        sudo apt install -y lua5.4 wget curl
+        sudo apt install -y lua5.4 wget curl jq
 
     - name: Run full test suite
       run: ./tests/run.sh

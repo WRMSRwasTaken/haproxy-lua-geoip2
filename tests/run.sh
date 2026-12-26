@@ -3,14 +3,24 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+echo "=== Unit tests ==="
+lua5.4 tests/unit.lua
+echo ""
+
 SAMPLE_MMDb="https://raw.githubusercontent.com/ipinfo/sample-database/main/IPinfo%20Lite/ipinfo_lite_sample.mmdb"
 SAMPLE_CSV="https://raw.githubusercontent.com/ipinfo/sample-database/main/IPinfo%20Lite/ipinfo_lite_sample.csv"
 
 TMP_MMDb="/tmp/ipinfo_sample_$$.mmdb"
 TMP_CSV="/tmp/ipinfo_sample_$$.csv"
 
+MAXMIND="https://raw.githubusercontent.com/maxmind/MaxMind-DB/main"
+TMP_MAXMIND="$(mktemp -d)"
+MAXMIND_CONTAINER="haproxy-mmdb-maxmind"
+
 cleanup() {
     rm -f "$TMP_MMDb" "$TMP_CSV"
+    rm -rf "$TMP_MAXMIND"
+    docker rm -f "$MAXMIND_CONTAINER" &>/dev/null || true
     docker compose down &>/dev/null || true
 }
 trap cleanup EXIT
@@ -59,7 +69,8 @@ for line in fh:lines() do
     local exp_as_name = cols[7] or ""
 
     local ip = network:match("^([^/]+)")
-    local result = db:search_ipv4(ip)
+    local record = db:find(ip)
+    local result = record and db:read(record)
 
     local errors = {}
     if result then
@@ -150,6 +161,88 @@ echo ""
 echo "Integration tests: $PASS/$((PASS + FAIL)) passed"
 
 if [ $FAIL -gt 0 ]; then
+    exit 1
+fi
+
+echo ""
+echo "=== MaxMind: direct validation (all networks of the test data) ==="
+for name in Country ASN; do
+    wget -q "$MAXMIND/test-data/GeoLite2-$name-Test.mmdb" -O "$TMP_MAXMIND/$name.mmdb"
+    wget -q "$MAXMIND/source-data/GeoLite2-$name-Test.json" -O "$TMP_MAXMIND/$name.json"
+done
+chmod -R a+rX "$TMP_MAXMIND"
+
+# network, country, continent / network, number, name
+jq -r '.[] | to_entries[] | [.key, .value.country.iso_code // "", .value.continent.code // ""] | join("|")' \
+    "$TMP_MAXMIND/Country.json" >"$TMP_MAXMIND/Country.txt"
+jq -r '.[] | to_entries[] | [.key, .value.autonomous_system_number // "", .value.autonomous_system_organization // ""]
+    | join("|")' "$TMP_MAXMIND/ASN.json" >"$TMP_MAXMIND/ASN.txt"
+
+lua5.4 - "$TMP_MAXMIND" <<'LUA'
+local mmdb = require("mmdb")
+local fail = 0
+local function check(name, first, second)
+    local db = mmdb.open(arg[1] .. "/" .. name .. ".mmdb")
+    local count = 0
+    for line in io.lines(arg[1] .. "/" .. name .. ".txt") do
+        local ip, a, b = line:match("^([^/|]+)[^|]*|([^|]*)|(.*)$")
+        local record = db:find(ip)
+        local got_a = record and tostring(db:get(record, first) or "")
+        local got_b = record and tostring(db:get(record, second) or "")
+        count = count + 1
+        if got_a ~= a or got_b ~= b then
+            fail = fail + 1
+            print("FAIL " .. line .. ": got " .. tostring(got_a) .. ", " .. tostring(got_b))
+        end
+    end
+    print(name .. ": " .. count .. " networks")
+    if count == 0 then fail = fail + 1 end
+end
+check("Country", { "country", "iso_code" }, { "continent", "code" })
+check("ASN", { "autonomous_system_number" }, { "autonomous_system_organization" })
+if fail > 0 then os.exit(1) end
+LUA
+
+echo ""
+echo "=== MaxMind: integration tests via HAProxy ==="
+# Paths of its own in haproxy.cfg, and the names of the fields of MaxMind
+docker run -d --name "$MAXMIND_CONTAINER" -p 8081:80 -v "$TMP_MAXMIND:/geoip:ro" \
+    -v "$PWD/tests/haproxy-maxmind.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro" haproxy-lua-mmdb >/dev/null
+for _ in {1..30}; do
+    curl -sf http://localhost:8081/ &>/dev/null && break
+    sleep 1
+done
+
+PASS=0
+FAIL=0
+check_maxmind() {
+    local ip="$1" expected="$2" actual
+    actual=$(curl -sf -m 5 -H "X-Client-IP: $ip" http://localhost:8081/ | tr -d '\r')
+    if [ "$actual" = "$expected" ]; then
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL $ip - expected '$expected', got '$actual'"
+        FAIL=$((FAIL + 1))
+    fi
+}
+# native name|short name
+check_maxmind 81.2.69.142 "GB|GB|EU|EU||"
+check_maxmind 67.43.156.1 "BT|BT|AS|AS|AS35908|AS35908"
+check_maxmind 1.128.0.1 "||||AS1221|AS1221"
+check_maxmind 10.0.0.1 "|||||"
+check_maxmind 2001:218::1 "JP|JP|AS|AS||"
+
+echo "MaxMind integration tests: $PASS/$((PASS + FAIL)) passed"
+if [ $FAIL -gt 0 ]; then
+    docker logs "$MAXMIND_CONTAINER"
+    exit 1
+fi
+
+echo ""
+echo "=== A wrong path stops HAProxy ==="
+if docker run --rm -v "$PWD/tests/haproxy-maxmind.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro" haproxy-lua-mmdb \
+    haproxy -c -f /usr/local/etc/haproxy/haproxy.cfg; then
+    echo "FAIL: accepted without the databases"
     exit 1
 fi
 
