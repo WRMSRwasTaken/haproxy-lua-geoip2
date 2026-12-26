@@ -241,12 +241,17 @@ for config in "$PWD/tests/haproxy-maxmind.cfg" "$TMP_MAXMIND/per-thread.cfg"; do
     echo "MaxMind integration tests: $PASS/$((PASS + FAIL)) passed"
 
     # Many at once: each answer is right, and more than one thread has answered
-    seq 400 | xargs -P 16 -I{} curl -sf -m 5 -H "X-Client-IP: 67.43.156.1" \
-        -w ' thread %header{x-thread}\n' http://localhost:8081/ >"$TMP_MAXMIND/answers.txt" || true
-    RIGHT=$(grep -cE '^BT\|BT\|AS\|AS\|AS35908\|AS35908 thread [0-9]+$' "$TMP_MAXMIND/answers.txt" || true)
+    # (a file for each, so that they do not get mixed up)
+    rm -rf "$TMP_MAXMIND/answers"
+    mkdir "$TMP_MAXMIND/answers"
+    seq 400 | xargs -P 16 -I{} curl -sS -m 5 -H "X-Client-IP: 67.43.156.1" -o "$TMP_MAXMIND/answers/{}" \
+        -w '%{http_code} thread %header{x-thread}\n' http://localhost:8081/ >"$TMP_MAXMIND/answers.txt" || true
+    RIGHT=$(grep -lxF 'BT|BT|AS|AS|AS35908|AS35908' "$TMP_MAXMIND"/answers/* | wc -l)
     THREADS=$(sed 's/.* thread //' "$TMP_MAXMIND/answers.txt" | sort -u | wc -l)
     echo "Parallel requests: $RIGHT/400 passed, $THREADS threads"
     if [ $FAIL -gt 0 ] || [ "$RIGHT" -ne 400 ] || [ "$THREADS" -lt 2 ]; then
+        cat "$TMP_MAXMIND"/answers/* | sort | uniq -c | head -20
+        sort "$TMP_MAXMIND/answers.txt" | uniq -c | head -20
         docker logs "$MAXMIND_CONTAINER"
         exit 1
     fi
