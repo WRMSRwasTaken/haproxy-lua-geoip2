@@ -225,12 +225,12 @@ check_maxmind() {
         FAIL=$((FAIL + 1))
     fi
 }
-# native name|short name
-check_maxmind 81.2.69.142 "GB|GB|EU|EU||"
+# native name|short name; HAProxy makes 0 of "nothing found"
+check_maxmind 81.2.69.142 "GB|GB|EU|EU|0|0"
 check_maxmind 67.43.156.1 "BT|BT|AS|AS|AS35908|AS35908"
-check_maxmind 1.128.0.1 "||||AS1221|AS1221"
-check_maxmind 10.0.0.1 "|||||"
-check_maxmind 2001:218::1 "JP|JP|AS|AS||"
+check_maxmind 1.128.0.1 "0|0|0|0|AS1221|AS1221"
+check_maxmind 10.0.0.1 "0|0|0|0|0|0"
+check_maxmind 2001:218::1 "JP|JP|AS|AS|0|0"
 
 echo "MaxMind integration tests: $PASS/$((PASS + FAIL)) passed"
 if [ $FAIL -gt 0 ]; then

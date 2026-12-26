@@ -23,6 +23,7 @@ Needs HAProxy with Lua 5.3 or later.
 
 ```haproxy
 global
+    tune.lua.bool-sample-conversion normal
     lua-prepend-path /etc/haproxy/geoip/?.lua
     # MaxMind
     lua-load /etc/haproxy/geoip/haproxy_mmdb.lua country=/var/lib/GeoIP/GeoLite2-Country.mmdb asn=/var/lib/GeoIP/GeoLite2-ASN.mmdb
@@ -31,6 +32,9 @@ global
 ```
 
 4. Check it with `haproxy -c -f /etc/haproxy/haproxy.cfg`, then reload HAProxy.
+
+HAProxy asks for `tune.lua.bool-sample-conversion` as soon as a script is loaded.
+This one returns no booleans, so the value does not matter to it.
 
 HAProxy reads the files only when it starts, so reload it after each update of
 the databases.
@@ -83,8 +87,8 @@ These fields work with both providers:
 Every other field of a file works too, e.g. `country,registered_country,iso_code`
 with MaxMind or `asn,as_domain` with IPinfo.
 
-If an address or a field is not in the file, the converter returns nothing.
-Consider that in rules which block or allow by country.
+If an address or a field is not in the file, the result is `0`: HAProxy makes that
+of an empty result of Lua. Consider it in rules which block or allow by country.
 
 > **Note:** Use `req.fhdr()` instead of `req.hdr()` to read headers that may
 > contain commas (e.g. `Cisco OpenDNS, LLC`). `req.hdr()` splits at commas.
