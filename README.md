@@ -64,6 +64,20 @@ and HAProxy logs a warning about it once.
 
 HAProxy does not start if a file is missing or broken, or an option is wrong.
 
+## One copy per thread
+
+With `lua-load`, only one thread at a time can run Lua. `lua-load-per-thread`
+gives each thread a copy of its own, so that they do not wait for each other:
+
+```haproxy
+lua-load-per-thread /etc/haproxy/geoip/haproxy_mmdb.lua db=/var/lib/GeoIP/ipinfo_lite.mmdb
+```
+
+The options are the same. Each thread then has the databases in memory and a
+cache of its own, so 8 threads need 8 times the memory. This pays off with very
+many requests, or if other scripts loaded with `lua-load` are slow. Otherwise
+`lua-load` is the better choice.
+
 ## Usage
 
 `lua.mmdb_lookup(<country or asn>[,<field>])`
@@ -116,7 +130,7 @@ lua5.4 tests/unit.lua # only Lua
 ```
 
 `run.sh` checks the reader and HAProxy with the sample of IPinfo and the test
-databases of MaxMind. GitHub runs it for each change.
+databases of MaxMind, also with one copy per thread. GitHub runs it for each change.
 
 ## License
 

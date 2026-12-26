@@ -204,17 +204,7 @@ if fail > 0 then os.exit(1) end
 LUA
 
 echo ""
-echo "=== MaxMind: integration tests via HAProxy ==="
 # Paths of its own in haproxy.cfg, and the names of the fields of MaxMind
-docker run -d --name "$MAXMIND_CONTAINER" -p 8081:80 -v "$TMP_MAXMIND:/geoip:ro" \
-    -v "$PWD/tests/haproxy-maxmind.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro" haproxy-lua-mmdb >/dev/null
-for _ in {1..30}; do
-    curl -sf http://localhost:8081/ &>/dev/null && break
-    sleep 1
-done
-
-PASS=0
-FAIL=0
 check_maxmind() {
     local ip="$1" expected="$2" actual
     actual=$(curl -sf -m 5 -H "X-Client-IP: $ip" http://localhost:8081/ | tr -d '\r')
@@ -225,21 +215,44 @@ check_maxmind() {
         FAIL=$((FAIL + 1))
     fi
 }
-# native name|short name; HAProxy makes 0 of "nothing found"
-check_maxmind 81.2.69.142 "GB|GB|EU|EU|0|0"
-check_maxmind 67.43.156.1 "BT|BT|AS|AS|AS35908|AS35908"
-check_maxmind 1.128.0.1 "0|0|0|0|AS1221|AS1221"
-check_maxmind 10.0.0.1 "0|0|0|0|0|0"
-check_maxmind ::ffff:81.2.69.142 "GB|GB|EU|EU|0|0"
-check_maxmind 2001:218::1 "JP|JP|AS|AS|0|0"
 
-echo "MaxMind integration tests: $PASS/$((PASS + FAIL)) passed"
-if [ $FAIL -gt 0 ]; then
-    docker logs "$MAXMIND_CONTAINER"
-    exit 1
-fi
+sed 's/lua-load /lua-load-per-thread /' tests/haproxy-maxmind.cfg >"$TMP_MAXMIND/per-thread.cfg"
+grep -q "lua-load-per-thread " "$TMP_MAXMIND/per-thread.cfg"
 
-echo ""
+for config in "$PWD/tests/haproxy-maxmind.cfg" "$TMP_MAXMIND/per-thread.cfg"; do
+    echo "=== MaxMind: integration tests via HAProxy, $(basename "$config") ==="
+    docker rm -f "$MAXMIND_CONTAINER" &>/dev/null || true
+    docker run -d --name "$MAXMIND_CONTAINER" -p 8081:80 -v "$TMP_MAXMIND:/geoip:ro" \
+        -v "$config:/usr/local/etc/haproxy/haproxy.cfg:ro" haproxy-lua-mmdb >/dev/null
+    for _ in {1..30}; do
+        curl -sf http://localhost:8081/ &>/dev/null && break
+        sleep 1
+    done
+
+    PASS=0
+    FAIL=0
+    # native name|short name; HAProxy makes 0 of "nothing found"
+    check_maxmind 81.2.69.142 "GB|GB|EU|EU|0|0"
+    check_maxmind 67.43.156.1 "BT|BT|AS|AS|AS35908|AS35908"
+    check_maxmind 1.128.0.1 "0|0|0|0|AS1221|AS1221"
+    check_maxmind 10.0.0.1 "0|0|0|0|0|0"
+    check_maxmind ::ffff:81.2.69.142 "GB|GB|EU|EU|0|0"
+    check_maxmind 2001:218::1 "JP|JP|AS|AS|0|0"
+    echo "MaxMind integration tests: $PASS/$((PASS + FAIL)) passed"
+
+    # Many at once: each answer is right, and more than one thread has answered
+    seq 400 | xargs -P 16 -I{} curl -sf -m 5 -H "X-Client-IP: 67.43.156.1" \
+        -w ' thread %header{x-thread}\n' http://localhost:8081/ >"$TMP_MAXMIND/answers.txt" || true
+    RIGHT=$(grep -cE '^BT\|BT\|AS\|AS\|AS35908\|AS35908 thread [0-9]+$' "$TMP_MAXMIND/answers.txt" || true)
+    THREADS=$(sed 's/.* thread //' "$TMP_MAXMIND/answers.txt" | sort -u | wc -l)
+    echo "Parallel requests: $RIGHT/400 passed, $THREADS threads"
+    if [ $FAIL -gt 0 ] || [ "$RIGHT" -ne 400 ] || [ "$THREADS" -lt 2 ]; then
+        docker logs "$MAXMIND_CONTAINER"
+        exit 1
+    fi
+    echo ""
+done
+
 echo "=== A wrong path stops HAProxy ==="
 if docker run --rm -v "$PWD/tests/haproxy-maxmind.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro" haproxy-lua-mmdb \
     haproxy -c -f /usr/local/etc/haproxy/haproxy.cfg; then
