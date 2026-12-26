@@ -34,7 +34,7 @@ local FIELDS = {
 }
 local DEFAULT_FIELDS = { country = "country_code", asn = "asn" }
 
-local options = { read = "auto", cache = "5000" }
+local options = { read = "auto", cache = "on" }
 for _, argument in ipairs({ ... }) do
 	local name, value = argument:match("^(%a+)=(.+)$")
 	if name == "db" then
@@ -48,9 +48,10 @@ end
 if options.read ~= "auto" and options.read ~= "fields" and options.read ~= "record" then
 	error("haproxy_mmdb: read must be auto, fields or record", 0)
 end
-local cache_max = math.tointeger(tonumber(options.cache))
+-- Addresses to remember per file, 0 for none
+local cache_max = math.tointeger(tonumber(({ on = 5000, off = 0 })[options.cache] or options.cache))
 if not cache_max or cache_max < 0 then
-	error("haproxy_mmdb: cache must be a number", 0)
+	error("haproxy_mmdb: cache must be on, off or a number", 0)
 end
 
 -- A file that is used for both is loaded only once
@@ -79,6 +80,11 @@ local function load_database(path)
 		read = is_ipinfo and "record" or "fields"
 	end
 
+	-- The cached entries are linked in a ring from the last used to the longest
+	-- unused one; `ring` is between these two
+	local ring = {}
+	ring.next, ring.prev = ring, ring
+
 	loaded[path] = {
 		file = file,
 		names = names,
@@ -86,6 +92,7 @@ local function load_database(path)
 		whole_records = read == "record",
 		cache = {},
 		cache_count = 0,
+		ring = ring,
 	}
 	return loaded[path]
 end
@@ -124,50 +131,69 @@ local function get_path(db, name)
 	return path
 end
 
--- What is known about an address. Whole records: the record. Otherwise its
--- position in the file and the fields that were read so far. False: not found
+-- Puts an entry at the start of the ring
+local function link(ring, entry)
+	local first = ring.next
+	entry.prev, entry.next = ring, first
+	ring.next, first.prev = entry, entry
+end
+
+local function unlink(entry)
+	local prev, next_entry = entry.prev, entry.next
+	prev.next, next_entry.prev = next_entry, prev
+end
+
+-- What is known about an address: `record` if whole records are read, otherwise
+-- its `position` in the file and the `fields` that were read so far. None of
+-- them if the address is not in the file
 local function get_entry(db, ip)
-	local entry = db.cache[ip]
-	if entry ~= nil then
+	local cache, ring = db.cache, db.ring
+	local entry = cache[ip]
+	if entry then
+		if ring.next ~= entry then
+			unlink(entry)
+			link(ring, entry)
+		end
 		return entry
 	end
 
+	entry = { ip = ip }
 	local position = db.file:find(ip)
-	if not position then
-		entry = false
-	elseif db.whole_records then
-		entry = db.file:read(position)
-	else
-		entry = { position = position, fields = {} }
+	if position and db.whole_records then
+		entry.record = db.file:read(position)
+	elseif position then
+		entry.position, entry.fields = position, {}
 	end
 
 	if cache_max > 0 then
 		if db.cache_count >= cache_max then
-			db.cache, db.cache_count = {}, 0
+			local oldest = ring.prev
+			unlink(oldest)
+			cache[oldest.ip] = nil
+		else
+			db.cache_count = db.cache_count + 1
 		end
-		db.cache[ip] = entry
-		db.cache_count = db.cache_count + 1
+		cache[ip] = entry
+		link(ring, entry)
 	end
 	return entry
 end
 
 local function get_value(db, ip, name)
 	local entry = get_entry(db, ip)
-	if not entry then
-		return nil
-	end
-
 	local path = get_path(db, name)
-	if not db.whole_records then
-		local value = entry.fields[path]
+
+	local fields = entry.fields
+	if fields then
+		local value = fields[path]
 		if value == nil then
 			value = db.file:get(entry.position, path)
-			entry.fields[path] = value == nil and false or value
+			fields[path] = value == nil and false or value
 		end
 		return value or nil
 	end
 
-	local value = entry
+	local value = entry.record
 	for i = 1, #path do
 		if type(value) ~= "table" then
 			return nil

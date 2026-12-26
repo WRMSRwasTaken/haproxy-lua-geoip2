@@ -178,6 +178,14 @@ for _, record_size in ipairs({ 24, 28, 32 }) do
 		equal(country("8000::"), nil)
 		equal(country("::1"), nil)
 		equal(country("::c000:201"), "DE")
+		equal(country("::192.0.2.1"), "DE")
+		equal(country("::ffff:192.0.2.1"), "DE")
+		equal(country("::FFFF:c000:201"), "DE")
+		equal(country("0:0:0:0:0:ffff:198.51.100.7"), "FR")
+		equal(country("::ffff:192.0.3.1"), nil)
+		equal(country("::fffe:192.0.2.1"), nil)
+		equal(country("1::ffff:192.0.2.1"), nil)
+		equal(country("2001:db9::255.255.0.1"), "DE")
 	end)
 end
 
@@ -185,7 +193,8 @@ test("invalid addresses", function()
 	files = { ["x.mmdb"] = database(24, "x", "maxmind") }
 	local db = mmdb.open("x.mmdb")
 	for _, ip in ipairs({ "", "x", "192.0.2", "192.0.2.256", "192.0.2.1.1", "192.0.2.1 ", "2001:db8", ":::", "2001:db8::1::2",
-		"2001:db8:0:0:0:0:0:0:0", "2001:db8::12345", "2001:db8:0:0:0:0:0:g", "1:2:3:4:5:6:7::8", ":2001:db8::" }) do
+		"2001:db8:0:0:0:0:0:0:0", "2001:db8::12345", "2001:db8:0:0:0:0:0:g", "1:2:3:4:5:6:7::8", ":2001:db8::",
+		"::ffff:192.0.2", "::ffff:192.0.2.256", "::ffff:192.0.2.1:1", "192.0.2.1::", "1:2:3:4:5:6:7:192.0.2.1", ":192.0.2.1" }) do
 		equal(db:find(ip), nil)
 	end
 end)
@@ -196,6 +205,7 @@ test("file with IPv4 only", function()
 	equal(db:get(db:find("192.0.2.9"), { "country", "iso_code" }), "DE")
 	equal(db:find("192.1.2.9"), nil)
 	equal(db:find("2001:db8::1"), nil)
+	equal(db:get(db:find("::ffff:192.0.2.9"), { "country", "iso_code" }), "DE")
 end)
 
 test("node numbers of more than 24 bits", function()
@@ -267,7 +277,7 @@ local ipinfo = { [IPINFO] = contents[IPINFO] }
 local providers = { { "MaxMind", maxmind, "AS64496", "Example A" }, { "IPinfo", ipinfo, "AS64497", "Example B" } }
 for _, provider in ipairs(providers) do
 	for _, read in ipairs({ "auto", "fields", "record" }) do
-		for _, cache in ipairs({ "0", "1", "5000" }) do
+		for _, cache in ipairs({ "off", "on", "0", "1", "2" }) do
 			test(string.format("%s, read=%s, cache=%s", provider[1], read, cache), function()
 				local lookup = load_plugin(provider[2], "read=" .. read, "cache=" .. cache)
 				-- Twice, so that the second round comes from the cache
@@ -292,6 +302,7 @@ for _, provider in ipairs(providers) do
 					equal(lookup(ip, "country", "country", "missing"), nil)
 					equal(lookup("198.51.100.7", "country"), "FR")
 					equal(lookup("2001:db8::1", "country"), "FR")
+					equal(lookup("::ffff:198.51.100.7", "country"), "FR")
 					equal(lookup("10.0.0.1", "country"), nil)
 					equal(lookup("203.0.113.1", "country", "country_code"), nil)
 					equal(lookup("", "country"), nil)
@@ -350,8 +361,61 @@ test("a missing database is reported once", function()
 	equal(#warnings, 2)
 end)
 
+test("the cache drops the address that was not used for longest", function()
+	-- Counts the searches in the file
+	local searches = 0
+	local real_mmdb_open = mmdb.open
+	mmdb.open = function(path)
+		local db = real_mmdb_open(path)
+		return setmetatable({
+			find = function(_, ip)
+				searches = searches + 1
+				return db:find(ip)
+			end,
+		}, { __index = db })
+	end
+
+	math.randomseed(1)
+	for _, provider in ipairs(providers) do
+		for _, size in ipairs({ 1, 2, 3, 7, 50 }) do
+			local lookup = load_plugin(provider[2], "cache=" .. size)
+			-- The same as a plain list: the last used address comes first
+			local list, expected = {}, 0
+			searches = 0
+			for _ = 1, 3000 do
+				-- 0 to 9: in the file, 10 to 14: not
+				local number = math.random(0, 14)
+				local ip = (number < 10 and "192.0.2." or "10.0.0.") .. number
+				local known = false
+				for i, listed in ipairs(list) do
+					if listed == ip then
+						table.remove(list, i)
+						known = true
+						break
+					end
+				end
+				if not known then
+					expected = expected + 1
+				end
+				table.insert(list, 1, ip)
+				list[size + 1] = nil
+				equal(lookup(ip, "country"), number < 10 and "DE" or nil)
+				equal(searches, expected)
+			end
+		end
+	end
+
+	local lookup = load_plugin(maxmind, "cache=off")
+	searches = 0
+	for _ = 1, 5 do
+		equal(lookup("192.0.2.1", "country"), "DE")
+	end
+	equal(searches, 5)
+	mmdb.open = real_mmdb_open
+end)
+
 test("mistakes in haproxy.cfg", function()
-	for _, arguments in ipairs({ { "country=none.mmdb" }, { "contry=x" }, { "x" }, { "read=all" }, { "cache=x" }, { "cache=-1" } }) do
+	for _, arguments in ipairs({ { "country=none.mmdb" }, { "contry=x" }, { "x" }, { "read=all" }, { "cache=x" }, { "cache=-1" }, { "cache=1.5" } }) do
 		equal(pcall(load_plugin, contents, table.unpack(arguments)), false)
 	end
 	equal(pcall(load_plugin, {}), false)

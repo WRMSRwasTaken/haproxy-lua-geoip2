@@ -182,6 +182,16 @@ end
 
 -- Returns the address as two numbers of 64 bits
 local function parse_ipv6(ip)
+	-- The last 32 bits may be written like an IPv4 address
+	local start, last = ip:match("^(.*:)([%d.]+)$")
+	if start and last:find(".", 1, true) then
+		last = parse_ipv4(last)
+		if not last then
+			return nil
+		end
+		ip = ("%s%x:%x"):format(start, last >> 16, last & 0xFFFF)
+	end
+
 	local groups = {}
 	local gap = ip:find("::", 1, true)
 	if gap then
@@ -213,17 +223,22 @@ function methods:find(ip)
 	local data, count, walk = self.data, self.node_count, self.walk
 	local node
 
+	local high, low
 	local ipv4 = parse_ipv4(ip)
+	if not ipv4 then
+		high, low = parse_ipv6(ip)
+		-- ::ffff:192.0.2.1 is the IPv4 address 192.0.2.1
+		if high == 0 and low >> 32 == 0xFFFF then
+			ipv4 = low & 0xFFFFFFFF
+		end
+	end
+
 	if ipv4 then
 		node = self.ipv4_start
 		if node < count then
 			node = walk(data, node, count, ipv4, 31)
 		end
-	elseif self.metadata.ip_version == 6 then
-		local high, low = parse_ipv6(ip)
-		if not high then
-			return nil
-		end
+	elseif high and self.metadata.ip_version == 6 then
 		node = walk(data, 0, count, high, 63)
 		if node < count then
 			node = walk(data, node, count, low, 63)

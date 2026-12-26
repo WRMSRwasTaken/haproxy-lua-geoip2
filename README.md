@@ -11,6 +11,8 @@ What is different here:
 - Paths and other options are set in `haproxy.cfg`.
 - With MaxMind, only the needed fields are read.
 - The reader is faster, and a missing file is reported instead of ignored.
+- Addresses like `::ffff:192.0.2.1` are supported. HAProxy has them for IPv4
+  clients if `bind` has the option `v4v6`.
 
 ## Installation
 
@@ -49,7 +51,7 @@ They follow the name of the script in the `lua-load` line, as `name=value`.
 | `asn` | see below | File for lookups of `asn` |
 | `db` | none | One file for both, such as IPinfo Lite. It is loaded only once |
 | `read` | `auto` | `fields`: read only the needed fields. `record`: read the whole record. `auto`: `fields` for MaxMind, `record` for IPinfo |
-| `cache` | `5000` | Addresses to remember per file. `0`: none |
+| `cache` | `on` | Remember the addresses used last. `on`: 5000 per file, `off`: none, or a number |
 
 Without `country`, `asn` and `db`, the first of these files in `/var/lib/GeoIP`
 is used:
