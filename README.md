@@ -10,6 +10,7 @@ What is different here:
   with either, so `haproxy.cfg` can stay as it is when you change the files.
 - Paths and other options are set in `haproxy.cfg`.
 - With MaxMind, only the needed fields are read.
+- The ASN is only the number, without `AS`.
 - The reader is faster, and a missing file is reported instead of ignored.
 - Addresses like `::ffff:192.0.2.1` are supported. HAProxy has them for IPv4
   clients if `bind` has the option `v4v6`.
@@ -97,8 +98,14 @@ These fields work with both providers:
 | `country` | `country_name` | `United States` | `country,names,en` |
 | `country` | `continent_code` | `NA` | `continent,code` |
 | `country` | `continent_name` | `North America` | `continent,names,en` |
-| `asn` | `asn` (default) | `AS15169` | `autonomous_system_number` |
+| `asn` | `asn` (default) | `15169` | `autonomous_system_number` |
 | `asn` | `as_name` | `Google LLC` | `autonomous_system_organization` |
+
+The ASN is only the number, also with IPinfo, so it can be compared as one:
+
+```haproxy
+acl banned_asn src,lua.mmdb_lookup(asn) -m int -f /etc/haproxy/banned_asn.txt
+```
 
 Every other field of a file works too, e.g. `country,registered_country,iso_code`
 with MaxMind or `asn,as_domain` with IPinfo.

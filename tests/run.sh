@@ -233,8 +233,8 @@ for config in "$PWD/tests/haproxy-maxmind.cfg" "$TMP_MAXMIND/per-thread.cfg"; do
     FAIL=0
     # native name|short name; HAProxy makes 0 of "nothing found"
     check_maxmind 81.2.69.142 "GB|GB|EU|EU|0|0"
-    check_maxmind 67.43.156.1 "BT|BT|AS|AS|AS35908|AS35908"
-    check_maxmind 1.128.0.1 "0|0|0|0|AS1221|AS1221"
+    check_maxmind 67.43.156.1 "BT|BT|AS|AS|35908|35908"
+    check_maxmind 1.128.0.1 "0|0|0|0|1221|1221"
     check_maxmind 10.0.0.1 "0|0|0|0|0|0"
     check_maxmind ::ffff:81.2.69.142 "GB|GB|EU|EU|0|0"
     check_maxmind 2001:218::1 "JP|JP|AS|AS|0|0"
@@ -246,7 +246,7 @@ for config in "$PWD/tests/haproxy-maxmind.cfg" "$TMP_MAXMIND/per-thread.cfg"; do
     mkdir "$TMP_MAXMIND/answers"
     seq 400 | xargs -P 16 -I{} curl -sS -m 5 -H "X-Client-IP: 67.43.156.1" -o "$TMP_MAXMIND/answers/{}" \
         -w '%{http_code} thread %header{x-thread}\n' http://localhost:8081/ >"$TMP_MAXMIND/answers.txt" || true
-    RIGHT=$(grep -lxF 'BT|BT|AS|AS|AS35908|AS35908' "$TMP_MAXMIND"/answers/* | wc -l)
+    RIGHT=$(grep -lxF 'BT|BT|AS|AS|35908|35908' "$TMP_MAXMIND"/answers/* | wc -l)
     THREADS=$(sed 's/.* thread //' "$TMP_MAXMIND/answers.txt" | sort -u | wc -l)
     echo "Parallel requests: $RIGHT/400 passed, $THREADS threads"
     if [ $FAIL -gt 0 ] || [ "$RIGHT" -ne 400 ] || [ "$THREADS" -lt 2 ]; then

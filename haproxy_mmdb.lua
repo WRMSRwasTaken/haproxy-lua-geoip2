@@ -230,9 +230,11 @@ core.register_converters("mmdb_lookup", function(ip, kind, field, ...)
 	if not ok or value == nil or type(value) == "table" then
 		return nil
 	end
-	-- MaxMind has only the number
-	if type(value) == "number" and (name == "asn" or name == "autonomous_system_number") then
-		return "AS" .. value
+	value = tostring(value)
+	-- Only the number, so that haproxy.cfg can compare it with `-m int`: IPinfo
+	-- has "AS" in front of it
+	if name == "asn" or name == "autonomous_system_number" then
+		value = value:gsub("^AS", "")
 	end
-	return tostring(value)
+	return value
 end)

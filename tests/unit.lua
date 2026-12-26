@@ -274,7 +274,7 @@ local maxmind = { [COUNTRY] = contents[COUNTRY], [ASN] = contents[ASN] }
 local ipinfo = { [IPINFO] = contents[IPINFO] }
 
 -- For each provider: name of the test, files, network number and name
-local providers = { { "MaxMind", maxmind, "AS64496", "Example A" }, { "IPinfo", ipinfo, "AS64497", "Example B" } }
+local providers = { { "MaxMind", maxmind, "64496", "Example A" }, { "IPinfo", ipinfo, "64497", "Example B" } }
 for _, provider in ipairs(providers) do
 	for _, read in ipairs({ "auto", "fields", "record" }) do
 		for _, cache in ipairs({ "off", "on", "0", "1", "2" }) do
@@ -331,25 +331,25 @@ test("paths in haproxy.cfg", function()
 	local available = { ["c.mmdb"] = contents[COUNTRY], ["a.mmdb"] = contents[ASN], ["i.mmdb"] = contents[IPINFO],
 		[COUNTRY] = "not used" }
 	local lookup = load_plugin(available, "country=c.mmdb", "asn=a.mmdb")
-	equal(lookup("192.0.2.1", "asn"), "AS64496")
+	equal(lookup("192.0.2.1", "asn"), "64496")
 	equal(#opened, 2)
 	lookup = load_plugin(available, "country=c.mmdb", "asn=i.mmdb")
 	equal(lookup("192.0.2.1", "country", "registered_country", "iso_code"), "FR")
-	equal(lookup("192.0.2.1", "asn"), "AS64497")
+	equal(lookup("192.0.2.1", "asn"), "64497")
 	for _, arguments in ipairs({ { "db=i.mmdb" }, { "country=i.mmdb", "asn=i.mmdb" } }) do
 		lookup = load_plugin(available, table.unpack(arguments))
 		equal(lookup("192.0.2.1", "country"), "DE")
-		equal(lookup("192.0.2.1", "asn"), "AS64497")
+		equal(lookup("192.0.2.1", "asn"), "64497")
 		equal(#opened, 1)
 	end
 end)
 
 test("MaxMind comes first without paths", function()
 	local lookup = load_plugin(contents)
-	equal(lookup("192.0.2.1", "asn"), "AS64496")
+	equal(lookup("192.0.2.1", "asn"), "64496")
 	lookup = load_plugin({ [COUNTRY] = contents[COUNTRY], [IPINFO] = contents[IPINFO] })
 	equal(lookup("192.0.2.1", "country", "registered_country", "iso_code"), "FR")
-	equal(lookup("192.0.2.1", "asn"), "AS64497")
+	equal(lookup("192.0.2.1", "asn"), "64497")
 end)
 
 test("a missing database is reported once", function()

@@ -10,11 +10,11 @@ RESET="\033[0m"
 
 # Test cases dataset
 TEST_CASES=(
-    "8.8.8.8|US|NA|AS15169|Google"
-    "1.1.1.1|AU|OC|AS13335|Cloudflare"
-    "9.9.9.9|US|NA|AS19281|Quad9"
-    "208.67.222.222|US|NA|AS36692|OpenDNS"
-    "18.9.22.69|US|NA|AS3|Massachusetts Institute"
+    "8.8.8.8|US|NA|15169|Google"
+    "1.1.1.1|AU|OC|13335|Cloudflare"
+    "9.9.9.9|US|NA|19281|Quad9"
+    "208.67.222.222|US|NA|36692|OpenDNS"
+    "18.9.22.69|US|NA|3|Massachusetts Institute"
 )
 
 PASSED=0
